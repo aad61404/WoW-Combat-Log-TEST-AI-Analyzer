@@ -1,4 +1,4 @@
-.PHONY: setup dev api web test check e2e
+.PHONY: setup dev api web test check e2e migrate
 
 setup:
 	bash scripts/setup.sh
@@ -6,8 +6,11 @@ setup:
 dev:
 	$(MAKE) -j2 api web
 
-api:
+api: migrate
 	.venv/bin/python -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8000 --reload --reload-dir apps/api/app
+
+migrate:
+	.venv/bin/python apps/api/migrate.py upgrade
 
 web:
 	bash scripts/npm.sh run dev -- --hostname 127.0.0.1 --port 3000

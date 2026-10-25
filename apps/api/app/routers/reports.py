@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import logging
 import re
-import httpx
+from typing import Annotated
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +33,7 @@ from app.services.wcl_client import WCLAPIError
 
 router = APIRouter(prefix="/api", tags=["reports"])
 logger = logging.getLogger(__name__)
+DatabaseSession = Annotated[AsyncSession, Depends(get_session)]
 
 # Regex to extract report code from a WCL URL
 WCL_URL_PATTERN = re.compile(r"warcraftlogs\.com/reports/([a-zA-Z0-9]+)")
@@ -96,8 +98,8 @@ def _upstream_error(error: Exception) -> HTTPException:
 @router.get("/reports/{code}")
 async def get_report(
     code: str,
+    session: DatabaseSession,
     site: WCLSite = WCLSite.RETAIL,
-    session: AsyncSession = Depends(get_session),
 ) -> ReportSummary:
     """
     Fetch report summary from Warcraft Logs.
@@ -105,13 +107,13 @@ async def get_report(
     Returns fight list and player roster.
     This is a lightweight call — no analysis performed.
     """
-    client = _get_wcl_client()
     report_code, site = _extract_report_code(code, site)
 
-    stored = await ReportRepository(session).get(report_code)
+    stored = await ReportRepository(session).get(report_code, site)
     if stored is not None:
         return stored
 
+    client = _get_wcl_client()
     try:
         return await client.get_report(report_code, site)
     except Exception as e:
@@ -120,12 +122,10 @@ async def get_report(
 
 
 @router.post("/reports/import", status_code=201)
-async def import_report(
-    request: ReportImportRequest, session: AsyncSession = Depends(get_session)
-) -> ReportSummary:
+async def import_report(request: ReportImportRequest, session: DatabaseSession) -> ReportSummary:
     """Fetch a public WCL report and persist its report, fight, and player metadata."""
     client = _get_wcl_client()
-    report_code, site = _extract_report_code(request.url)
+    report_code, site = _extract_report_code(request.url, request.site)
     try:
         report = await client.get_report(report_code, site)
     except Exception as e:
@@ -175,9 +175,7 @@ async def analyze_fight(
 
     # 3. Fetch fight events
     try:
-        raw_events, actors, ability_names = await client.get_fight_events(
-            report_code, fight, site
-        )
+        raw_events, actors, ability_names = await client.get_fight_events(report_code, fight, site)
     except Exception as e:
         logger.warning("Event request failed: %s", type(e).__name__)
         raise _upstream_error(e) from e
@@ -200,8 +198,8 @@ async def analyze_fight(
     try:
         coach = AICoach()
         coach_report = await coach.generate_report(fight, analysis, site)
-    except Exception as e:
-        logger.error(f"AI coach failed: {e}")
+    except Exception as e:  # noqa: BLE001 - preserve deterministic fallback for provider failures.
+        logger.error("AI coach failed: %s", type(e).__name__)
         # Use fallback report
         coach_report = AICoach._build_fallback_report(fight, analysis)
 

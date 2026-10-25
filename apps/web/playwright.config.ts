@@ -25,7 +25,7 @@ export default defineConfig({
   webServer: [
     {
       command:
-        `"${python}" -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8100`,
+        `"${python}" apps/api/migrate.py upgrade && "${python}" -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8100`,
       cwd: root,
       url: "http://127.0.0.1:8100/api/health",
       reuseExistingServer: false,

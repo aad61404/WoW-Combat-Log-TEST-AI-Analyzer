@@ -1,5 +1,6 @@
 """Keep test startup away from developer databases and external credentials."""
 
+import asyncio
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
@@ -22,6 +23,20 @@ def pytest_configure():
     for key, value in overrides.items():
         _previous_environment[key] = os.environ.get(key)
         os.environ[key] = value
+
+    # Exercise the actual schema upgrades before TestClient starts the app.
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.migrations import upgrade_database
+
+    async def prepare_schema():
+        engine = create_async_engine(overrides["DATABASE_URL"])
+        try:
+            await upgrade_database(engine)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(prepare_schema())
 
 
 def pytest_unconfigure():

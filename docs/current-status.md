@@ -1,6 +1,6 @@
 # 目前開發進度
 
-> 更新日期：2026-10-22
+> 更新日期：2026-10-25
 > 資料狀態：**目前未使用 Warcraft Logs API 真實資料；暫時使用 mock／fixture 資料。**
 
 ## 已完成
@@ -17,6 +17,9 @@
 - Docker PostgreSQL 17 已可啟動，並已驗證 SQLAlchemy 可寫入及查回 1 份 fixture report、1 場 fight 與 20 名玩家。
 - 測試會使用 fixture／mock，不會呼叫 Warcraft Logs 或付費 AI API。
 - `data/public-report-candidates.json` 已整理 20 個公開來源的 report code 候選。
+- 已加入 Alembic migration（目前 `0002_report_site`）；API 啟動只檢查版本，升級由獨立命令執行。
+- 戰報以 `(site, code)` 識別，同一 code 在五個站點的建立、查詢、更新互相隔離；從 DB 查詢不依賴 WCL client。
+- 舊資料保留且未知站點標為 `legacy`，不混入正常站點查詢；具備明確 Retail 來源的 demo 快照保持可讀。
 
 ## 目前限制
 
@@ -27,7 +30,8 @@
 - PostgreSQL 連線與基礎持久化已驗證；目前存入的仍是 fixture，不能視為真實 Warcraft Logs 資料。
 - 現有範例是 Retail Nerub-ar Palace，不代表使用者的美服 TBC Anniversary；傷害、治療與技能總量是手工模擬，並非從完整事件流計算。死亡次數已與示範事件中的 4 次死亡對齊。
 - `demo_snapshots` 以版本化 JSON 保存巢狀技能及分析資料，尚未建立可跨戰報查詢的玩家技能統計表。JSON 存進 PostgreSQL 不會因此變成真實資料。
-- 現階段使用 `create_all` 建立缺少的資料表，沒有正式 schema migration；此次只新增資料表，不修改既有欄位。既有戰報的 site 尚未持久化，跨版本匯入仍須修正。
+- Migration 採 forward-only；不支援把多站點資料降回 code-only 結構。需要回退時，應驗證備份還原並搭配舊版程式。
+- `legacy` 資料的來源尚未人工確認；重新以正確站點匯入會建立已知站點資料，不會刪除歷史列。
 
 ## 現階段開發方式
 
@@ -61,7 +65,7 @@ mock 資料必須在 API 回應、畫面或文件中標示為 `demo`、`mock` �
 - 先用 fixture 繼續完成 FastAPI、Pydantic、pytest 與資料庫 CRUD。
 - 可使用 `GET /api/demo/fights/1/combat-data` 取得明確標示為 fixture 的詳細玩家資料。
 - 保留 `actors`（含玩家、NPC 與寵物），避免直接更名為 `players` 造成語意遺失。未來按查詢需求另建玩家／技能統計表；目前先以快照完成可驗收流程。
-- 下一個資料庫工作：建立 migration 流程，保存 `site` 並以 `(site, code)` 識別戰報，避免不同遊戲版本的資料混用。
+- 下一個資料庫工作：依查詢需求評估玩家／技能統計的正規化，並補上報告查詢及匯入的資料庫錯誤處理。
 - Warcraft Logs 憑證取得後，再替換資料來源，不重寫既有路由與資料模型。
 
 ## 本次 PostgreSQL 驗收
@@ -69,6 +73,8 @@ mock 資料必須在 API 回應、畫面或文件中標示為 `demo`、`mock` �
 - 只啟動 PostgreSQL，未啟動 Redis 或 Queue。
 - 連續匯入兩次，再透過獨立 GET 讀回：`database_engine=postgresql`、`data_origin=fixture`。
 - SQL 查核 `code=demo`：1 場戰鬥、20 名玩家（另有 1 名 NPC）、1 份快照；包含 40 筆主要技能與 4 次死亡。
-- 自動測試不使用開發 PostgreSQL；後端使用暫存 SQLite，瀏覽器測試使用獨立 SQLite 檔案。
-- 本次驗證：106 項後端測試、12 項瀏覽器流程測試（桌機／手機尺寸）通過；前端 lint、E2E 正式建置與修改檔案的 Ruff 檢查通過。
+- 預設後端測試使用暫存 SQLite，瀏覽器測試使用獨立 SQLite。可透過 `TEST_POSTGRES_URL` 加跑 PostgreSQL migration 測試，僅建立及清理專用的隨機 schema。
+- 2026-10-22 已將 PostgreSQL 備份還原至驗證用 DB，先驗證升級，再升級開發 DB；reports／fights／actors／snapshot 原始欄位內容雜湊完全相同，僅新增站點與版本資訊。
+- 2026-10-25 重跑：114 項預設後端測試與修改檔案的 Ruff 檢查通過。PostgreSQL migration 的 12 項雙引擎測試已於 2026-10-22 通過；本次 PostgreSQL 未啟動，未重跑該組。
+- 2026-10-25 前端 lint、E2E 正式建置與 12 項桌機／手機尺寸流程測試通過；包含升級後的隔離 SQLite 啟動與快照存取。
 - 操作說明與資料表職責見 [fixture-storage.md](fixture-storage.md)。

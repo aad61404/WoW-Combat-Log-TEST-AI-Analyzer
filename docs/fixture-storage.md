@@ -66,6 +66,7 @@ JSON 保留巢狀資料，現在不需要先拆出技能、事件、裝備等更
 ```powershell
 docker compose up -d postgres
 $env:DATABASE_URL = 'postgresql+asyncpg://wow:wow@127.0.0.1:5432/wow_analyzer'
+.\.venv\Scripts\python.exe apps/api/migrate.py upgrade
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir apps/api --host 127.0.0.1 --port 8000
 ```
 
@@ -81,8 +82,9 @@ npm run dev
 若未設定 DATABASE_URL，預設是 SQLite，畫面也會如實顯示 SQLite。
 若已有設定失效的 PostgreSQL URL，啟動仍會失敗，不會默默退回 SQLite。
 
-這次只新增 `demo_snapshots`，啟動時 `create_all` 會建立缺少的表。
-`create_all` **不會修改既有表欄位**；下一階段調整 site/code 結構前需導入 migration。
+資料表現在由 Alembic 管理；API 啟動只檢查版本，不再以 `create_all` 建表。
+若升級提示 unversioned，請先備份，依 [database-migrations.md](database-migrations.md)
+執行一次 `upgrade --adopt-legacy`，成功後才啟動 API。不要跳過升級錯誤繼續啟動。
 
 驗證：
 

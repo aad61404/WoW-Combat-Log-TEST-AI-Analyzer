@@ -86,6 +86,7 @@ class ReportImportRequest(BaseModel):
     """A WCL report URL or 16-character report code to import."""
 
     url: str
+    site: WCLSite = WCLSite.RETAIL
 
 
 class AbilityUsage(BaseModel):
@@ -303,7 +304,7 @@ class DemoSnapshot(BaseModel):
         result = self.analysis
         combat = self.combat_data
         report = result.report
-        if not result.demo or report.code != "demo":
+        if not result.demo or report.code != "demo" or report.site != WCLSite.RETAIL:
             raise ValueError("Only the explicitly marked demo report can be saved here")
         if result.fight not in report.fights or result.analysis.fight != result.fight:
             raise ValueError("Analysis fight must belong to the snapshot report")

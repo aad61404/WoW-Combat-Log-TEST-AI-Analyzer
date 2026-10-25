@@ -23,6 +23,8 @@ make dev
 `make setup` 安裝鎖定的 Python／npm 依賴，建立缺少的環境檔，不會覆蓋既有設定。
 若尚未安裝指定的 Node，先執行 `nvm install`。
 `make dev` 同時啟動兩個服務，按 Ctrl+C 停止；也可以分別在兩個終端機執行 `make api`、`make web`。
+`make api` 會先執行 Alembic 升級。舊版未記錄 migration 的資料庫會停止並要求先備份、再明確接管，
+不會自動猜測舊戰報的遊戲版本；操作見 [database-migrations.md](docs/database-migrations.md)。
 
 - 前端：http://localhost:3000
 - API 文件：http://localhost:8000/docs
@@ -42,7 +44,9 @@ curl -X POST http://localhost:8000/api/reports/import \
   -d '{"url":"https://www.warcraftlogs.com/reports/REPORT_CODE"}'
 ```
 
-匯入後 `GET /api/reports/{code}` 會優先讀取 PostgreSQL；未匯入的 code 仍相容原本的即時 WCL 查詢。
+匯入後 `GET /api/reports/{code}?site=retail` 會優先讀取目前設定的資料庫；未匯入的站點／code
+組合仍走即時 WCL 查詢。相同 code 在不同站點互不覆寫；完整 URL 以網域決定站點，
+只有 code 時可在匯入 JSON 指定 `site`（預設 retail）。
 
 首頁提供戰報輸入 → 戰鬥選擇 → 分析結果。點選「開啟範例戰報」即可免金鑰體驗。
 範例僅包含第 1 場的事件資料，由後端分析引擎處理；不會呼叫 WCL 或 Gemini。

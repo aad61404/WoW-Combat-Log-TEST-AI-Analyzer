@@ -14,8 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.db import engine
-from app.models.database import Base
-from app.routers import reports, demo
+from app.migrations import require_current_schema
+from app.routers import demo, reports
 from app.services.wcl_client import WCLClient
 
 logger = logging.getLogger(__name__)
@@ -28,8 +28,8 @@ wcl_client: WCLClient | None = None
 async def lifespan(app: FastAPI):
     """Manage application lifecycle — startup and shutdown."""
     global wcl_client
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    async with engine.connect() as connection:
+        await connection.run_sync(require_current_schema)
     wcl_client = WCLClient()
     logger.info("WCL client initialized")
     yield

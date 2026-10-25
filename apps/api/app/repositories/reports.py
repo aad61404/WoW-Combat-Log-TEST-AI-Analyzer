@@ -5,17 +5,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.database import ActorRecord, DemoSnapshotRecord, FightRecord, ReportRecord
-from app.models.schemas import Actor, DemoSnapshot, FightSummary, ReportSummary, StoredDemoSnapshot
+from app.models.schemas import (
+    Actor,
+    DemoSnapshot,
+    FightSummary,
+    ReportSummary,
+    StoredDemoSnapshot,
+    WCLSite,
+)
 
 
 class ReportRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get(self, code: str) -> ReportSummary | None:
+    async def get(self, code: str, site: WCLSite = WCLSite.RETAIL) -> ReportSummary | None:
         query = (
             select(ReportRecord)
-            .where(ReportRecord.code == code)
+            .where(ReportRecord.code == code, ReportRecord.site == site.value)
             .options(selectinload(ReportRecord.fights), selectinload(ReportRecord.actors))
             .execution_options(populate_existing=True)
         )
@@ -48,7 +55,7 @@ class ReportRepository:
         query = (
             select(DemoSnapshotRecord.payload)
             .join(ReportRecord, DemoSnapshotRecord.report_id == ReportRecord.id)
-            .where(ReportRecord.code == "demo")
+            .where(ReportRecord.code == "demo", ReportRecord.site == WCLSite.RETAIL.value)
         )
         payload = (await self.session.execute(query)).scalar_one_or_none()
         if payload is None:
@@ -60,12 +67,15 @@ class ReportRepository:
     async def _write_report(self, report: ReportSummary) -> ReportRecord:
         record = (
             await self.session.execute(
-                select(ReportRecord).where(ReportRecord.code == report.code).with_for_update()
+                select(ReportRecord)
+                .where(ReportRecord.code == report.code, ReportRecord.site == report.site.value)
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if record is None:
             record = ReportRecord(
                 code=report.code,
+                site=report.site.value,
                 title=report.title,
                 owner=report.owner,
                 start_time=report.start_time,
@@ -125,6 +135,7 @@ class ReportRepository:
     def _to_schema(record: ReportRecord) -> ReportSummary:
         return ReportSummary(
             code=record.code,
+            site=record.site,
             title=record.title,
             owner=record.owner,
             start_time=record.start_time,

@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -24,9 +25,11 @@ class Base(DeclarativeBase):
 
 class ReportRecord(Base):
     __tablename__ = "reports"
+    __table_args__ = (Index("uq_reports_site_code", "site", "code", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
+    code: Mapped[str] = mapped_column(String(16), index=True)
+    site: Mapped[str] = mapped_column(String(16), server_default="legacy")
     title: Mapped[str] = mapped_column(String(500))
     owner: Mapped[str] = mapped_column(String(255))
     start_time: Mapped[int] = mapped_column(BigInteger)
