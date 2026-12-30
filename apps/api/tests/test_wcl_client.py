@@ -1,7 +1,9 @@
 """HTTP-level contract regression: exercise the real client, no external requests."""
 
+import asyncio
 import json
 from copy import deepcopy
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from app.config import settings
 from app.models.schemas import WCLSite
 from app.routers.demo import load
-from app.services.wcl_client import WCLClient, WCLAPIError
+from app.services.wcl_client import WCLAPIError, WCLClient
 
 
 @pytest.fixture
@@ -108,6 +110,134 @@ async def test_expired_token_is_refreshed(credentials):
         assert len(calls) == 1
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_share_one_token_refresh(credentials, monkeypatch):
+    client = WCLClient()
+    token_requests = 0
+
+    async def issue_token(*args, **kwargs):
+        nonlocal token_requests
+        token_requests += 1
+        await asyncio.sleep(0)
+        return httpx.Response(
+            200,
+            json={"access_token": "shared", "expires_in": 3600},
+            request=httpx.Request("POST", WCLClient.token_url()),
+        )
+
+    monkeypatch.setattr(client, "_post_with_retry", issue_token)
+    try:
+        tokens = await asyncio.gather(*(client._ensure_token() for _ in range(10)))
+    finally:
+        await client.close()
+
+    assert tokens == ["shared"] * 10
+    assert token_requests == 1
+
+
+@pytest.mark.asyncio
+async def test_transient_graphql_failures_are_retried_with_bounded_backoff(
+    credentials, monkeypatch
+):
+    report = deepcopy(load("sample_report.json"))
+    api_attempts = 0
+
+    def handler(request):
+        nonlocal api_attempts
+        if str(request.url) == WCLClient.token_url():
+            return httpx.Response(200, json={"access_token": "local-token"})
+        api_attempts += 1
+        if api_attempts < 3:
+            return httpx.Response(503, text="private transient response")
+        return httpx.Response(200, json=report)
+
+    sleep = AsyncMock()
+    monkeypatch.setattr("app.services.wcl_client.asyncio.sleep", sleep)
+    client = await client_with_transport(handler)
+    try:
+        result = await client.get_report("AbCdEfGh12345678")
+    finally:
+        await client.close()
+
+    assert result.title == report["data"]["reportData"]["report"]["title"]
+    assert api_attempts == 3
+    assert [call.args[0] for call in sleep.await_args_list] == [0.25, 0.5]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_is_not_retried(credentials, monkeypatch):
+    api_attempts = 0
+
+    def handler(request):
+        nonlocal api_attempts
+        if str(request.url) == WCLClient.token_url():
+            return httpx.Response(200, json={"access_token": "local-token"})
+        api_attempts += 1
+        return httpx.Response(429, text="private rate limit response")
+
+    sleep = AsyncMock()
+    monkeypatch.setattr("app.services.wcl_client.asyncio.sleep", sleep)
+    client = await client_with_transport(handler)
+    try:
+        with pytest.raises(httpx.HTTPStatusError) as error:
+            await client.get_report("AbCdEfGh12345678")
+    finally:
+        await client.close()
+
+    assert error.value.response.status_code == 429
+    assert api_attempts == 1
+    sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transport_failure_is_retried_and_remains_bounded(credentials, monkeypatch):
+    attempts = 0
+
+    def handler(request):
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ConnectError("private network detail", request=request)
+
+    sleep = AsyncMock()
+    monkeypatch.setattr("app.services.wcl_client.asyncio.sleep", sleep)
+    client = await client_with_transport(handler)
+    try:
+        with pytest.raises(httpx.ConnectError):
+            await client.get_report("AbCdEfGh12345678")
+    finally:
+        await client.close()
+
+    assert attempts == WCLClient.MAX_HTTP_ATTEMPTS
+    assert sleep.await_count == WCLClient.MAX_HTTP_ATTEMPTS - 1
+
+
+@pytest.mark.asyncio
+async def test_rejected_cached_token_is_refreshed_once(credentials):
+    token_attempts = 0
+    api_tokens = []
+    report = deepcopy(load("sample_report.json"))
+
+    def handler(request):
+        nonlocal token_attempts
+        if str(request.url) == WCLClient.token_url():
+            token_attempts += 1
+            return httpx.Response(200, json={"access_token": f"token-{token_attempts}"})
+        api_tokens.append(request.headers["authorization"])
+        if len(api_tokens) == 1:
+            return httpx.Response(401, text="revoked")
+        return httpx.Response(200, json=report)
+
+    client = await client_with_transport(handler)
+    try:
+        result = await client.get_report("AbCdEfGh12345678")
+    finally:
+        await client.close()
+
+    assert result.code == "AbCdEfGh12345678"
+    assert token_attempts == 2
+    assert api_tokens == ["Bearer token-1", "Bearer token-2"]
 
 
 @pytest.mark.asyncio

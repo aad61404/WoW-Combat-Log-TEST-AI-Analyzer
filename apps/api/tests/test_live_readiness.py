@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.main import app
-from app.services.wcl_client import WCLClient, WCLAPIError
+from app.services.wcl_client import WCLAPIError, WCLClient
 
 CODE = "AbCdEfGh12345678"
 
@@ -67,6 +67,24 @@ def test_invalid_report_code_rejected_before_fetch(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/reports/bad-code")
     assert response.status_code == 400
+    fetch.assert_not_called()
+
+
+def test_invalid_fight_id_is_rejected_before_fetch(monkeypatch):
+    fetch = AsyncMock(side_effect=AssertionError("must not fetch"))
+    monkeypatch.setattr(WCLClient, "get_report", fetch)
+    with TestClient(app) as client:
+        response = client.post(f"/api/reports/{CODE}/fights/0/analysis")
+    assert response.status_code == 422
+    fetch.assert_not_called()
+
+
+def test_oversized_import_is_rejected_before_fetch(monkeypatch):
+    fetch = AsyncMock(side_effect=AssertionError("must not fetch"))
+    monkeypatch.setattr(WCLClient, "get_report", fetch)
+    with TestClient(app) as client:
+        response = client.post("/api/reports/import", json={"url": "x" * 2049})
+    assert response.status_code == 422
     fetch.assert_not_called()
 
 

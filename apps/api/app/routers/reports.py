@@ -14,7 +14,8 @@ from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_session
@@ -95,6 +96,11 @@ def _upstream_error(error: Exception) -> HTTPException:
     return HTTPException(502, "暫時無法讀取 WCL 資料，請稍後重試。")
 
 
+def _database_error(action: str, error: Exception) -> HTTPException:
+    logger.warning("Report database %s failed (%s)", action, type(error).__name__)
+    return HTTPException(503, "戰報資料庫暫時無法使用，請稍後重試。")
+
+
 @router.get("/reports/{code}")
 async def get_report(
     code: str,
@@ -109,7 +115,11 @@ async def get_report(
     """
     report_code, site = _extract_report_code(code, site)
 
-    stored = await ReportRepository(session).get(report_code, site)
+    try:
+        stored = await ReportRepository(session).get(report_code, site)
+    except (SQLAlchemyError, OSError) as exc:
+        # Do not silently turn a database outage into a paid upstream request.
+        raise _database_error("query", exc) from exc
     if stored is not None:
         return stored
 
@@ -124,19 +134,24 @@ async def get_report(
 @router.post("/reports/import", status_code=201)
 async def import_report(request: ReportImportRequest, session: DatabaseSession) -> ReportSummary:
     """Fetch a public WCL report and persist its report, fight, and player metadata."""
-    client = _get_wcl_client()
     report_code, site = _extract_report_code(request.url, request.site)
+    client = _get_wcl_client()
     try:
         report = await client.get_report(report_code, site)
     except Exception as e:
         logger.warning("Report import failed: %s", type(e).__name__)
         raise _upstream_error(e) from e
-    return await ReportRepository(session).upsert(report)
+    try:
+        return await ReportRepository(session).upsert(report)
+    except (SQLAlchemyError, OSError) as exc:
+        raise _database_error("import", exc) from exc
 
 
 @router.post("/reports/{code}/fights/{fight_id}/analysis")
 async def analyze_fight(
-    code: str, fight_id: int, site: WCLSite = WCLSite.RETAIL
+    code: str,
+    fight_id: Annotated[int, Path(gt=0)],
+    site: WCLSite = WCLSite.RETAIL,
 ) -> FullAnalysisResponse:
     """
     Complete analysis pipeline for a specific fight.

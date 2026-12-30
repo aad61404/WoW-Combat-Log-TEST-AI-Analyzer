@@ -28,9 +28,10 @@ make dev
 
 - 前端：http://localhost:3000
 - API 文件：http://localhost:8000/docs
-- 健康檢查：http://localhost:8000/api/health
+- 存活檢查：http://localhost:8000/api/health
+- 就緒檢查（包含 DB）：http://localhost:8000/api/ready
 
-也可以使用 Docker 啟動完整服務（Web、API、PostgreSQL、Redis）：
+也可以使用 Docker 啟動完整服務（Web、API、PostgreSQL）：
 
 ```sh
 docker compose up --build
@@ -48,7 +49,9 @@ curl -X POST http://localhost:8000/api/reports/import \
 組合仍走即時 WCL 查詢。相同 code 在不同站點互不覆寫；完整 URL 以網域決定站點，
 只有 code 時可在匯入 JSON 指定 `site`（預設 retail）。
 
-首頁提供戰報輸入 → 戰鬥選擇 → 分析結果。點選「開啟範例戰報」即可免金鑰體驗。
+首頁提供戰報匯入 → 戰鬥選擇 → 分析結果。提交真實戰報會呼叫 `POST /api/reports/import`，
+把報告、戰鬥與角色資料寫入資料庫；之後可由 `GET /api/reports/{code}?site=...` 直接查回。
+點選「開啟範例戰報」即可免金鑰體驗。
 範例僅包含第 1 場的事件資料，由後端分析引擎處理；不會呼叫 WCL 或 Gemini。
 結果可篩選事件、展開死前 5 秒傷害，並查看紀錄摘要。
 首頁也可「儲存範例到 DB／從 DB 讀取範例」：保存 20 名玩家、40 筆主要技能及分析結果，
@@ -63,6 +66,8 @@ Windows 啟動 PostgreSQL 與資料表說明見 [fixture-storage.md](docs/fixtur
 Gemini 模型可用 `GEMINI_MODEL` 指定（預設 `gemini-2.5-flash`）。
 請勿把金鑰提交到 Git。
 
+API 回應包含 `X-Request-ID`。前端在 API 錯誤提示中顯示同一追蹤碼；後端 log 可用它對照路由模板、狀態碼與耗時，且不記錄完整戰報代碼或 query string。
+
 後端固定從專案根目錄讀取 `.env`，若有 `apps/api/.env` 則覆蓋同名設定；系統環境變數優先。
 前端使用 `apps/web/.env.local` 的 `NEXT_PUBLIC_API_URL`。此變數是公開設定，不能放秘密金鑰。
 目前 `make dev` 固定使用本機 3000／8000 port。
@@ -71,7 +76,7 @@ Gemini 模型可用 `GEMINI_MODEL` 指定（預設 `gemini-2.5-flash`）。
 
 ```sh
 make test   # fixtures 單元測試，不呼叫付費 API
-make check  # 後端測試、前端 ESLint 與正式建置
+make check  # 後端 pytest／Ruff、前端 ESLint 與正式建置
 ```
 
 Python 依賴鎖定在 `apps/api/requirements-dev.lock`，npm 使用 `apps/web/package-lock.json`。

@@ -1,4 +1,4 @@
-.PHONY: setup dev api web test check e2e migrate
+.PHONY: setup dev api web test lint-api check e2e migrate
 
 setup:
 	bash scripts/setup.sh
@@ -18,7 +18,10 @@ web:
 test:
 	.venv/bin/python -m pytest -c apps/api/pyproject.toml apps/api/tests -q
 
-check: test
+lint-api:
+	.venv/bin/python -m ruff check apps/api/app apps/api/tests
+
+check: test lint-api
 	bash scripts/npm.sh run lint
 	bash scripts/npm.sh run build
 

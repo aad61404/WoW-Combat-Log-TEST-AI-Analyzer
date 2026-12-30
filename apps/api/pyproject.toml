@@ -14,7 +14,6 @@ dependencies = [
     "asyncpg>=0.30.0",
     "aiosqlite>=0.20.0",
     "alembic>=1.14.0",
-    "redis>=5.2.0",
 ]
 
 [project.optional-dependencies]

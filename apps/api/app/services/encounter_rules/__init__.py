@@ -92,10 +92,10 @@ def get_rules_for_encounter(
 
 
 __all__ = [
-    "EncounterRule",
-    "AvoidableDamageRule",
-    "InterruptRule",
-    "DebuffStackRule",
     "ENCOUNTER_RULES",
+    "AvoidableDamageRule",
+    "DebuffStackRule",
+    "EncounterRule",
+    "InterruptRule",
     "get_rules_for_encounter",
 ]
