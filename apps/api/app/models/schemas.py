@@ -85,7 +85,7 @@ class ReportSummary(BaseModel):
 class ReportImportRequest(BaseModel):
     """A WCL report URL or 16-character report code to import."""
 
-    url: str
+    url: str = Field(min_length=1, max_length=2048)
     site: WCLSite = WCLSite.RETAIL
 
 

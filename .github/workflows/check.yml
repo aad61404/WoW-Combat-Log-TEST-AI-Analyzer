@@ -25,8 +25,12 @@ jobs:
           npm ci --prefix apps/web
       - name: Backend regression tests
         run: make test
+      - name: Backend lint
+        run: make lint-api
       - name: Frontend lint
         run: npm run lint --prefix apps/web
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
       - name: Install Chromium
         working-directory: apps/web
         run: npx playwright install --with-deps chromium

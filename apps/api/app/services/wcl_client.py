@@ -7,16 +7,25 @@ for fetching report data, fight events, and table summaries.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
+from typing import Any
 
 import httpx
 
 from app.config import settings
 from app.models.schemas import Actor, FightSummary, ReportSummary, WCLSite
 
+logger = logging.getLogger(__name__)
+
 
 class WCLClient:
     """Warcraft Logs API v2 GraphQL client with automatic OAuth token management."""
+
+    MAX_HTTP_ATTEMPTS = 3
+    RETRYABLE_STATUS_CODES = frozenset({502, 503, 504})
+    RETRY_BACKOFF_SECONDS = 0.25
 
     @staticmethod
     def token_url(site: WCLSite = WCLSite.RETAIL) -> str:
@@ -29,7 +38,32 @@ class WCLClient:
     def __init__(self) -> None:
         # Tokens are cached per site: WCL does not document cross-site token validity.
         self._tokens: dict[WCLSite, tuple[str, float]] = {}
+        self._token_locks = {site: asyncio.Lock() for site in WCLSite}
         self._http = httpx.AsyncClient(timeout=30.0)
+
+    async def _post_with_retry(self, url: str, **kwargs: Any) -> httpx.Response:
+        """Retry bounded transient failures; rate limits remain caller-visible."""
+        for attempt in range(self.MAX_HTTP_ATTEMPTS):
+            try:
+                response = await self._http.post(url, **kwargs)
+            except httpx.TransportError as exc:
+                if attempt + 1 == self.MAX_HTTP_ATTEMPTS:
+                    raise
+                reason = type(exc).__name__
+            else:
+                if response.status_code not in self.RETRYABLE_STATUS_CODES:
+                    return response
+                if attempt + 1 == self.MAX_HTTP_ATTEMPTS:
+                    return response
+                reason = f"HTTP {response.status_code}"
+            logger.warning(
+                "WCL request retrying after %s (attempt %d/%d)",
+                reason,
+                attempt + 1,
+                self.MAX_HTTP_ATTEMPTS,
+            )
+            await asyncio.sleep(self.RETRY_BACKOFF_SECONDS * (2**attempt))
+        raise RuntimeError("unreachable")
 
     # -------------------------------------------------------------------------
     # OAuth2 Token Management
@@ -42,22 +76,28 @@ class WCLClient:
                 "請在根目錄 .env 設定 WCL_CLIENT_ID 和 WCL_CLIENT_SECRET，並重新啟動後端。", 503
             )
         cached = self._tokens.get(site)
-        if cached and time.time() < cached[1] - 60:
+        if cached and time.monotonic() < cached[1] - 60:
             return cached[0]
 
-        resp = await self._http.post(
-            self.token_url(site),
-            data={"grant_type": "client_credentials"},
-            auth=(settings.wcl_client_id, settings.wcl_client_secret),
-        )
-        if resp.status_code in (400, 401, 403):
-            raise WCLAPIError("WCL 憑證驗證失敗，請檢查 Client ID 與 Client Secret。", 503)
-        resp.raise_for_status()
-        data = resp.json()
+        async with self._token_locks[site]:
+            # Another request may have refreshed the token while this one waited.
+            cached = self._tokens.get(site)
+            if cached and time.monotonic() < cached[1] - 60:
+                return cached[0]
 
-        token = data["access_token"]
-        self._tokens[site] = (token, time.time() + data.get("expires_in", 3600))
-        return token
+            resp = await self._post_with_retry(
+                self.token_url(site),
+                data={"grant_type": "client_credentials"},
+                auth=(settings.wcl_client_id, settings.wcl_client_secret),
+            )
+            if resp.status_code in (400, 401, 403):
+                raise WCLAPIError("WCL 憑證驗證失敗，請檢查 Client ID 與 Client Secret。", 503)
+            resp.raise_for_status()
+            data = resp.json()
+
+            token = data["access_token"]
+            self._tokens[site] = (token, time.monotonic() + data.get("expires_in", 3600))
+            return token
 
     # -------------------------------------------------------------------------
     # GraphQL Execution
@@ -68,11 +108,20 @@ class WCLClient:
     ) -> dict:
         """Execute a GraphQL query against the WCL API of the given site."""
         token = await self._ensure_token(site)
-        resp = await self._http.post(
-            self.api_url(site),
-            json={"query": query, "variables": variables or {}},
-            headers={"Authorization": f"Bearer {token}"},
+        request = {"query": query, "variables": variables or {}}
+        resp = await self._post_with_retry(
+            self.api_url(site), json=request, headers={"Authorization": f"Bearer {token}"}
         )
+        if resp.status_code == 401:
+            # A token can be revoked before its advertised expiry. Refresh it once;
+            # a second rejection is returned to the route's normal error mapping.
+            cached = self._tokens.get(site)
+            if cached and cached[0] == token:
+                self._tokens.pop(site, None)
+            token = await self._ensure_token(site)
+            resp = await self._post_with_retry(
+                self.api_url(site), json=request, headers={"Authorization": f"Bearer {token}"}
+            )
         resp.raise_for_status()
         result = resp.json()
 

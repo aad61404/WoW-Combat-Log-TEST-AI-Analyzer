@@ -11,6 +11,7 @@ import {
   fetchDemoCombatData,
   fetchReport,
   fetchStoredDemo,
+  importReport,
   saveDemoSnapshot,
   reportCode,
   time,
@@ -38,8 +39,10 @@ export default function Home() {
       const target = useDemo
         ? { code: "demo", site: "retail" as const }
         : reportCode(input);
-      setBusy("正在讀取戰報…");
-      const data = await fetchReport(target.code, target.site, useDemo);
+      setBusy(useDemo ? "正在讀取範例戰報…" : "正在匯入戰報…");
+      const data = useDemo
+        ? await fetchReport(target.code, target.site, true)
+        : await importReport(input.trim(), target.site);
       setReport(data);
       setDemo(useDemo);
       setResult(null);
@@ -230,7 +233,7 @@ export default function Home() {
                       className="primary"
                       disabled={!!busy || !input.trim()}
                     >
-                      讀取戰報 <span>→</span>
+                      匯入戰報 <span>→</span>
                     </button>
                   </div>
                   <p className="hint">

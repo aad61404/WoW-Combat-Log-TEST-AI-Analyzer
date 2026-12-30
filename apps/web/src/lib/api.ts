@@ -124,21 +124,31 @@ async function request<T>(
   path: string,
   method = "GET",
   timeout = 90000,
+  body?: unknown,
 ): Promise<T> {
   try {
     const response = await fetch(`${base}/api${path}`, {
       method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeout),
       cache: "no-store",
     });
-    const data = await response.json();
-    if (!response.ok)
-      throw new Error(
+    const data: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail =
+        data !== null &&
+        typeof data === "object" &&
+        "detail" in data &&
         typeof data.detail === "string"
           ? data.detail
-          : "服務暫時無法完成請求，請稍後重試。",
-      );
-    return data;
+          : "服務暫時無法完成請求，請稍後重試。";
+      const requestId = response.headers.get("x-request-id");
+      throw new Error(requestId ? `${detail}（追蹤碼：${requestId}）` : detail);
+    }
+    if (data === null)
+      throw new Error("服務回傳了無法辨識的資料，請稍後重試。");
+    return data as T;
   } catch (error) {
     if (error instanceof TypeError)
       throw new Error(
@@ -155,6 +165,8 @@ export const fetchReport = (code: string, site: Site, demo: boolean) =>
       ? "/demo/report"
       : `/reports/${encodeURIComponent(code)}?site=${site}`,
   );
+export const importReport = (url: string, site: Site) =>
+  request<Report>("/reports/import", "POST", 90000, { url, site });
 export const fetchAnalysis = (
   code: string,
   site: Site,

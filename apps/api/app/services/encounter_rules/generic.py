@@ -100,32 +100,28 @@ class InterruptRule(EncounterRule):
                 interrupted_ability = (event.extra or {}).get("extraAbilityGameID")
                 if interrupted_ability == self.ability_id:
                     # Successfully interrupted — remove from pending
-                    if pending_casts:
-                        pending_casts.pop()
+                    pending_casts.pop()
 
-            elif event.type == "cast" and event.ability_id == self.ability_id:
+            elif event.type == "cast" and event.ability_id == self.ability_id and pending_casts:
                 # Cast completed — this means no interrupt happened
-                if pending_casts:
-                    begin_event = pending_casts.pop(0)
-                    evidence.append(
-                        Evidence(
-                            timestamp=event.timestamp,
-                            type=EvidenceType.MISSED_INTERRUPT,
-                            severity=self.severity,
-                            player=None,  # Raid-wide responsibility
-                            description=(
-                                f"{self.ability_name} 施法未被打斷"
-                            ),
-                            details={
-                                "ability_id": self.ability_id,
-                                "ability_name": self.ability_name,
-                                "cast_start": begin_event.timestamp,
-                                "cast_end": event.timestamp,
-                                "caster": event.source_name,
-                                "rule": self.name,
-                            },
-                        )
+                begin_event = pending_casts.pop(0)
+                evidence.append(
+                    Evidence(
+                        timestamp=event.timestamp,
+                        type=EvidenceType.MISSED_INTERRUPT,
+                        severity=self.severity,
+                        player=None,  # Raid-wide responsibility
+                        description=f"{self.ability_name} 施法未被打斷",
+                        details={
+                            "ability_id": self.ability_id,
+                            "ability_name": self.ability_name,
+                            "cast_start": begin_event.timestamp,
+                            "cast_end": event.timestamp,
+                            "caster": event.source_name,
+                            "rule": self.name,
+                        },
                     )
+                )
 
         return evidence
 

@@ -98,8 +98,6 @@ python-dotenv==1.2.3
     #   uvicorn
 pyyaml==6.0.3
     # via uvicorn
-redis==8.1.0
-    # via wcl-analyzer-api (apps/api/pyproject.toml)
 requests==2.34.2
     # via
     #   google-auth

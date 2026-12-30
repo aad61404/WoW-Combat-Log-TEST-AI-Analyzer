@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import get_session
@@ -156,3 +157,49 @@ def test_api_import_site_and_cached_reads_do_not_require_wcl(database, monkeypat
             fetch.assert_not_awaited()
     finally:
         app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "repository_method"),
+    [
+        ("get", "/api/reports/AbCdEfGh12345678", "get"),
+        ("post", "/api/reports/import", "upsert"),
+    ],
+)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OperationalError("database operation", {}, RuntimeError("secret-database-url")),
+        ConnectionRefusedError("secret-database-url"),
+    ],
+)
+def test_report_database_failure_is_safe_and_retryable(
+    method, path, repository_method, failure, monkeypatch
+):
+    report = demo_report()
+    report.code = "AbCdEfGh12345678"
+    fetch = AsyncMock(return_value=report)
+    monkeypatch.setattr(WCLClient, "get_report", fetch)
+    monkeypatch.setattr(ReportRepository, repository_method, AsyncMock(side_effect=failure))
+
+    with TestClient(app) as client:
+        kwargs = {"json": {"url": report.code}} if method == "post" else {}
+        response = getattr(client, method)(path, **kwargs)
+
+    assert response.status_code == 503
+    assert "資料庫" in response.json()["detail"]
+    assert "secret-database-url" not in response.text
+    if method == "get":
+        fetch.assert_not_awaited()
+    else:
+        fetch.assert_awaited_once()
+
+
+def test_import_validates_input_before_requiring_wcl_client(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(main, "wcl_client", None)
+    with TestClient(app) as client:
+        response = client.post("/api/reports/import", json={"url": "not-a-report"})
+
+    assert response.status_code == 400

@@ -65,23 +65,32 @@ test("demo completes through real backend with filters, damage details and navig
 test("invalid URL is rejected locally and missing credentials produce a useful error", async ({
   page,
 }) => {
-  let reportRequests = 0;
+  const reportRequests: string[] = [];
+  let reportPayload: unknown = null;
   page.on("request", (request) => {
-    if (request.url().includes("/api/reports/")) reportRequests++;
+    if (request.url().includes("/api/reports/")) {
+      reportRequests.push(request.method());
+      reportPayload = request.postDataJSON();
+    }
   });
   await page
     .getByLabel("WARCRAFT LOGS 網址")
     .fill("https://example.com/reports/AbCdEfGh12345678");
-  await page.getByRole("button", { name: "讀取戰報" }).click();
+  await page.getByRole("button", { name: "匯入戰報" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "有效的 Warcraft Logs",
   );
-  expect(reportRequests).toBe(0);
+  expect(reportRequests).toEqual([]);
   await page.getByLabel("WARCRAFT LOGS 網址").fill("AbCdEfGh12345678");
-  await page.getByRole("button", { name: "讀取戰報" }).click();
+  await page.getByRole("button", { name: "匯入戰報" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "WCL_CLIENT_ID",
   );
+  expect(reportRequests).toEqual(["POST"]);
+  expect(reportPayload).toEqual({
+    url: "AbCdEfGh12345678",
+    site: "retail",
+  });
   await expectFitsViewport(page);
   await openDemo(page);
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
@@ -96,12 +105,19 @@ test("failed analysis can be retried without losing the selected report", async 
       status: 503,
       contentType: "application/json",
       body: JSON.stringify({ detail: "測試：分析服務暫時不可用" }),
-      headers: { "access-control-allow-origin": "http://127.0.0.1:3100" },
+      headers: {
+        "access-control-allow-origin": "http://127.0.0.1:3100",
+        "access-control-expose-headers": "x-request-id",
+        "x-request-id": "test-analysis-503",
+      },
     }),
   );
   await page.getByRole("button", { name: "分析戰鬥" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "暫時不可用",
+  );
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "追蹤碼：test-analysis-503",
   );
   await expect(page.getByRole("button", { name: "分析戰鬥" })).toBeEnabled();
   await page.unroute("**/api/demo/fights/1/analysis");
